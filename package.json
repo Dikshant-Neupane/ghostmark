@@ -16,7 +16,6 @@
     "pdfjs-dist": "^5.5.207",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "uuid": "^13.0.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
@@ -24,7 +23,6 @@
     "@types/node": "^24.19.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/uuid": "^10.0.0",
     "eslint": "^9",
     "eslint-config-next": "16.2.1",
     "tailwindcss": "^4",

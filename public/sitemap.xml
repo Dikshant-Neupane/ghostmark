@@ -16,6 +16,11 @@
     <changefreq>monthly</changefreq>
   </url>
   <url>
+    <loc>https://watermarkpdf.vercel.app/records</loc>
+    <priority>0.5</priority>
+    <changefreq>monthly</changefreq>
+  </url>
+  <url>
     <loc>https://watermarkpdf.vercel.app/blog</loc>
     <priority>0.7</priority>
     <changefreq>weekly</changefreq>

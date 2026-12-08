@@ -36,12 +36,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {
                 "@type": "Question",
                 "name": "Is the watermark visible in the PDF?",
-                "acceptedAnswer": { "@type": "Answer", "text": "The watermark is very faint — a light gray diagonal grid. It looks like a professional document watermark and is nearly invisible at normal viewing. After conversion to Word or Google Docs it appears clearly." }
+                "acceptedAnswer": { "@type": "Answer", "text": "The visual stamp is very faint — a light gray diagonal grid at 7% opacity. It looks like a professional document watermark. Converters that flatten opacity can make it more visible; this varies by converter." }
               },
               {
                 "@type": "Question",
                 "name": "Does it work with Google Docs?",
-                "acceptedAnswer": { "@type": "Answer", "text": "Yes. The metadata fingerprint and Unicode annotation layers both survive Google Docs conversion. The visual grid also appears in most conversions." }
+                "acceptedAnswer": { "@type": "Answer", "text": "The tracking token can often be recovered after conversion, but survival varies by converter and no layer is guaranteed to survive. GhostMark uses three independent layers plus a registry record for that reason." }
               },
               {
                 "@type": "Question",
@@ -56,7 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {
                 "@type": "Question",
                 "name": "Is GhostMark free?",
-                "acceptedAnswer": { "@type": "Answer", "text": "Completely free. No account required. No ads. No limits." }
+                "acceptedAnswer": { "@type": "Answer", "text": "Completely free. No account required. No ads. PDFs up to 25 MB; registry lookups are rate-limited." }
               },
               {
                 "@type": "Question",

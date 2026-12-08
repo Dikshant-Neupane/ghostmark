@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
-import { sanitizeDocumentLabel, toRecord } from '@/lib/records/schema'
-import { tokenSchema } from '@/lib/records/schema'
+import { sanitizeDocumentLabel, toRecord, tokenSchema } from '@/lib/records/schema'
 import { kvConfigured, rateLimited, saveRecord } from '@/lib/records/store'
 
 // Backwards-compatible wrapper over POST /api/records logic.

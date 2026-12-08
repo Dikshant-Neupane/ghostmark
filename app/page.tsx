@@ -7,11 +7,11 @@ import { Footer } from '@/components/Footer'
 const faqs = [
   {
     q: 'Is the watermark visible in the PDF?',
-    a: 'The watermark is very faint — a light gray diagonal grid. It looks like a professional document watermark and is nearly invisible at normal viewing. After conversion to Word or Google Docs it appears clearly.',
+    a: 'The visual stamp is very faint — a light gray diagonal grid at 7% opacity. It looks like a professional document watermark. Converters that flatten opacity can make it more visible; this varies by converter.',
   },
   {
     q: 'Does it work with Google Docs?',
-    a: 'Yes. The metadata fingerprint and Unicode annotation layers both survive Google Docs conversion. The visual grid also appears in most conversions.',
+    a: 'The tracking token can often be recovered after conversion, but survival varies by converter and no layer is guaranteed to survive. That is why GhostMark uses three independent layers plus a registry record.',
   },
   {
     q: 'Is my document stored on your servers?',
@@ -23,7 +23,7 @@ const faqs = [
   },
   {
     q: 'Is GhostMark free?',
-    a: 'Completely free. No account required. No ads. No limits.',
+    a: 'Completely free. No account required. No ads. PDFs up to 25 MB; registry lookups are rate-limited.',
   },
   {
     q: 'Is GhostMark open source?',
@@ -121,8 +121,8 @@ export default function Home() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 24 }}>
             {[
               { step: '1', title: 'Upload your PDF', desc: 'Drag and drop any PDF up to 25MB. Processed entirely in your browser.' },
-              { step: '2', title: 'We hide the watermark', desc: 'Three invisible layers embedded: a faint tile grid, a Unicode fingerprint, and metadata marks.' },
-              { step: '3', title: 'Catch the leak', desc: 'If someone converts it to Word or Docs, the watermark grid appears. Upload it to Verify to trace who sent it.' },
+              { step: '2', title: 'We hide the watermark', desc: 'Three layers embedded: a faint tile grid, a machine-readable token marker, and metadata marks.' },
+              { step: '3', title: 'Catch the leak', desc: 'If a copy leaks, upload it to Verify — or paste text from a converted version — to extract its token and trace who it was issued to.' },
             ].map(item => (
               <div key={item.step} style={{
                 background: 'var(--color-bg-secondary)',

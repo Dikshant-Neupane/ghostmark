@@ -11,12 +11,10 @@ export async function GET(): Promise<NextResponse> {
     await kv.get('health-check')
     return NextResponse.json({ status: 'ok', kv: 'connected' })
   } catch (error) {
+    // Log details server-side only; clients get a generic message.
+    console.error('[health] KV probe failed:', error)
     return NextResponse.json(
-      {
-        status: 'error',
-        kv: 'not connected',
-        message: error instanceof Error ? error.message : 'Unknown error',
-      },
+      { status: 'error', kv: 'not connected', message: 'KV probe failed' },
       { status: 500 },
     )
   }

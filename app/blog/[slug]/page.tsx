@@ -15,21 +15,19 @@ const POSTS: Record<string, Post> = {
     date: '2025-03-22',
     content: `
 Protecting confidential documents is harder than it sounds. A visible watermark can be cropped or removed.
-But an invisible watermark — one that only appears after conversion — is a completely different level of protection.
+A traceable watermark takes a different approach: every copy carries a unique tracking token, so a leaked
+copy can be matched back to the person it was issued to.
 
-## What is an invisible watermark?
-
-An invisible watermark is text hidden inside a PDF in white color. Because the background is also white,
-the text is completely invisible. But when a PDF-to-Word converter processes the file, it strips all text colors
-and defaults everything to black. The hidden text suddenly appears across every page.
-
-## How GhostMark works
+## What GhostMark embeds
 
 GhostMark uses three layers simultaneously:
 
-1. White tiled text — stamped across every page in a 4×5 grid, rotated -18 degrees
-2. Zero-width Unicode characters — woven into the text stream, survive any format conversion
-3. PDF metadata — watermark ID embedded in Author and Keywords fields
+1. A subtle diagonal tile stamp (grey, 7% opacity) across every page. Converters that flatten opacity
+   can make it more visible — how visible depends on the converter.
+2. A machine-readable GM_ID:<token> marker at the bottom of every page, plus a hidden zero-width copy
+   of the token inside a first-page annotation.
+3. PDF metadata — the token written to Subject and Keywords and a custom GhostMarkID field.
+   Recipient names and emails are never written into the PDF metadata.
 
 ## Step by step
 
@@ -38,17 +36,19 @@ GhostMark uses three layers simultaneously:
 3. Type your watermark message
 4. Enter the recipient's name and email
 5. Click "Generate protected document"
-6. Download the protected PDF — it looks completely normal
+6. Download the protected PDF and note the tracking token shown to you
 
 ## What happens when someone converts it?
 
-Word and Google Docs strip text colors during PDF conversion.
-The white watermark text becomes black and appears tiled across every page.
+No honest tool can promise what survives a Word or Google Docs conversion — it varies by converter,
+and some layers may be stripped. That is why GhostMark uses several independent layers and why the
+token is also recorded in the registry when Vercel KV is configured.
 
 ## Catching a leak
 
 If the document appears online or is forwarded, upload it to the Verify tab.
-GhostMark extracts the hidden watermark ID and tells you exactly who received the original copy.
+GhostMark extracts the tracking token from whichever layers survived and, if the token is in the
+registry, shows who the original copy was issued to and when.
     `,
   },
   'my-document-was-leaked': {
@@ -60,12 +60,12 @@ But if you used GhostMark before sending it, you already have everything you nee
 
 ## How document fingerprinting works
 
-When you protect a document with GhostMark, a unique ID is embedded invisibly in three ways:
-- As zero-width characters in the text stream
-- As white tiled text that appears after conversion
-- In the PDF metadata fields
+When you protect a document with GhostMark, a unique tracking token is embedded in three ways:
+- As a machine-readable GM_ID marker on every page, with a zero-width copy in a first-page annotation
+- As a subtle grey tile stamp on every page
+- In the PDF metadata fields (token only — never the recipient's name or email)
 
-Each recipient gets a different copy with a unique ID linked to their name and email.
+Each recipient gets a different copy with a unique token linked to their name and email in the registry.
 
 ## Tracing the leak
 
@@ -76,13 +76,10 @@ Each recipient gets a different copy with a unique ID linked to their name and e
 
 ## What if the watermark was removed?
 
-The Unicode fingerprint layer is extremely resilient. It survives:
-- PDF to Word conversion
-- Copy and paste of text
-- Most editing tools
-
-Only the white text layer is removed if someone converts and re-exports cleanly.
-But the Unicode and metadata layers remain.
+Be realistic: a determined person with PDF tools can strip any of these layers, and conversion
+to another format and back can remove some or all of them. GhostMark's defence is redundancy —
+three independent layers, plus the registry record — so casual forwarding and most conversions
+still leave a traceable token. It is a tracing tool, not DRM.
 
 ## Best practice
 
@@ -93,11 +90,16 @@ This turns every copy into a unique evidence trail.
 }
 
 interface PageProps {
-  params: { slug: string }
+  params: Promise<{ slug: string }>
 }
 
-export default function BlogPostPage({ params }: PageProps) {
-  const post = POSTS[params.slug]
+export function generateStaticParams() {
+  return Object.keys(POSTS).map((slug) => ({ slug }))
+}
+
+export default async function BlogPostPage({ params }: PageProps) {
+  const { slug } = await params
+  const post = POSTS[slug]
 
   if (!post) {
     notFound()
