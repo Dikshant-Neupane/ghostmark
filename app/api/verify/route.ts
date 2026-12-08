@@ -1,74 +1,83 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { kv } from '@vercel/kv'
-import { z } from 'zod'
-import { sha256 } from '@/lib/utils/hash'
+import { tokenSchema } from '@/lib/records/schema'
+import { getRecord, kvConfigured, rateLimited } from '@/lib/records/store'
 
-const RequestSchema = z.object({
-  watermarkId: z.string().uuid(),
-})
-
-interface StoredRecord {
-  recipientName: string
-  recipientEmail: string
-  watermarkText: string
-  originalFilename: string
-  createdAt: string
-  ipHash: string
+async function lookup(request: NextRequest, token: string): Promise<NextResponse> {
+  if (!tokenSchema.safeParse(token).success) {
+    return NextResponse.json({ error: 'Invalid token format' }, { status: 400 })
+  }
+  if (!kvConfigured()) {
+    return NextResponse.json({ found: false, kvConfigured: false }, { status: 200 })
+  }
+  if (await rateLimited(request, 'verify')) {
+    return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+  }
+  const record = await getRecord(token)
+  if (!record) {
+    return NextResponse.json({ found: false, kvConfigured: true }, { status: 200 })
+  }
+  // Never expose internal fields (no ipHash is stored on the record).
+  return NextResponse.json(
+    {
+      found: true,
+      kvConfigured: true,
+      record: {
+        token: record.token,
+        recipientName: record.recipientName,
+        recipientEmail: record.recipientEmail,
+        documentLabel: record.documentLabel,
+        createdAt: record.createdAt,
+        layersApplied: record.layersApplied,
+        locked: record.locked ?? false,
+        lockMode: record.lockMode,
+      },
+    },
+    { status: 200 },
+  )
 }
 
+export async function GET(request: NextRequest): Promise<NextResponse> {
+  try {
+    return await lookup(request, request.nextUrl.searchParams.get('token') ?? '')
+  } catch (error) {
+    console.error('[verify] error:', error)
+    return NextResponse.json({ error: 'Server error' }, { status: 500 })
+  }
+}
+
+// Backwards-compatible wrapper for the old POST { watermarkId } callers.
 export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const body: unknown = await request.json()
-    const parsed = RequestSchema.safeParse(body)
-
-    if (!parsed.success) {
-      return NextResponse.json({ error: 'Invalid watermark ID' }, { status: 400 })
+    const body = (await request.json()) as { watermarkId?: string; token?: string }
+    const res = await lookup(request, body.token ?? body.watermarkId ?? '')
+    if (res.status !== 200) return res
+    const data = (await res.clone().json()) as {
+      found: boolean
+      kvConfigured: boolean
+      record?: {
+        recipientName: string
+        recipientEmail?: string
+        documentLabel: string
+        createdAt: string
+      }
     }
-
-    const ip = request.headers.get('x-forwarded-for') ?? (request as unknown as { ip?: string }).ip ?? 'unknown'
-    const ipHash = await sha256(ip)
-
-    if (!process.env.KV_REST_API_URL) {
-      console.warn('[verify] KV not configured. Returning mock data.')
-      return NextResponse.json({
+    if (!data.found || !data.record) {
+      return NextResponse.json(
+        { found: false, kvConfigured: data.kvConfigured },
+        { status: 200 },
+      )
+    }
+    return NextResponse.json(
+      {
         found: true,
-        recipientName: 'Mock Environment User',
-        recipientEmail: 'mock@example.com',
-        watermarkText: 'Mock Environment Watermark',
-        originalFilename: 'mock-file.pdf',
-        createdAt: new Date().toISOString()
-      }, { status: 200 })
-    }
-
-    const rateLimitKey = `rl:${ipHash}`
-    const currentCount = await kv.get<string>(rateLimitKey)
-    const count = currentCount ? parseInt(currentCount) : 0
-
-    if (count >= 10) {
-      return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
-    }
-
-    await kv.set(rateLimitKey, String(count + 1), { ex: 3600 })
-
-    const { watermarkId } = parsed.data
-    const raw = await kv.get<string>(`wm:${watermarkId}`)
-
-    if (!raw) {
-      return NextResponse.json({ found: false }, { status: 200 })
-    }
-
-    const record = JSON.parse(raw) as StoredRecord
-
-    // Never return ipHash to the client
-    return NextResponse.json({
-      found:            true,
-      recipientName:    record.recipientName,
-      recipientEmail:   record.recipientEmail,
-      watermarkText:    record.watermarkText,
-      originalFilename: record.originalFilename,
-      createdAt:        record.createdAt,
-    }, { status: 200 })
-
+        kvConfigured: true,
+        recipientName: data.record.recipientName,
+        recipientEmail: data.record.recipientEmail,
+        originalFilename: data.record.documentLabel,
+        createdAt: data.record.createdAt,
+      },
+      { status: 200 },
+    )
   } catch (error) {
     console.error('[verify] error:', error)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })

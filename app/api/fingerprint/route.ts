@@ -1,67 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { kv } from '@vercel/kv'
 import { z } from 'zod'
-import { sha256 } from '@/lib/utils/hash'
+import { sanitizeDocumentLabel, toRecord } from '@/lib/records/schema'
+import { tokenSchema } from '@/lib/records/schema'
+import { kvConfigured, rateLimited, saveRecord } from '@/lib/records/store'
 
-const RequestSchema = z.object({
-  watermarkId:    z.string().uuid(),
-  recipientName:  z.string().min(1).max(80),
-  recipientEmail: z.string().email().max(120),
-  watermarkText:  z.string().min(1).max(60),
-  filename:       z.string().min(1).max(255),
+// Backwards-compatible wrapper over POST /api/records logic.
+const LegacySchema = z.object({
+  watermarkId: tokenSchema,
+  recipientName: z.string().min(1).max(80),
+  recipientEmail: z.string().email().max(120).optional(),
+  filename: z.string().min(1).max(255),
 })
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
-    const body: unknown = await request.json()
-    const parsed = RequestSchema.safeParse(body)
-
+    if (!kvConfigured()) {
+      return NextResponse.json({ success: false, kvConfigured: false }, { status: 200 })
+    }
+    if (await rateLimited(request, 'records')) {
+      return NextResponse.json({ error: 'Too many requests' }, { status: 429 })
+    }
+    const parsed = LegacySchema.safeParse(await request.json())
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid input', details: parsed.error.issues },
-        { status: 400 }
+        { status: 400 },
       )
     }
-
-    const { watermarkId, recipientName, recipientEmail, watermarkText, filename } = parsed.data
-
-    // Fallback if KV is not configured
-    if (!process.env.KV_REST_API_URL) {
-      console.warn('[fingerprint] KV not configured. Skipping database store.')
-      return NextResponse.json({ success: true, watermarkId }, { status: 200 })
+    const { watermarkId, recipientName, recipientEmail, filename } = parsed.data
+    const result = await saveRecord(
+      toRecord({
+        token: watermarkId,
+        recipientName,
+        recipientEmail,
+        documentLabel: sanitizeDocumentLabel(filename),
+        layersApplied: ['visual', 'text', 'metadata'],
+      }),
+    )
+    if (!result.ok) {
+      return NextResponse.json({ success: false, error: 'Token collision' }, { status: 409 })
     }
-
-    const ip = request.headers.get('x-forwarded-for') ?? (request as unknown as { ip?: string }).ip ?? 'unknown'
-    const ipHash = await sha256(ip)
-
-    // Rate limit — max 10 per IP per hour
-    const rateLimitKey = `rl:${ipHash}`
-    const currentCount = await kv.get<string>(rateLimitKey)
-    const count = currentCount ? parseInt(currentCount) : 0
-
-    if (count >= 10) {
-      return NextResponse.json(
-        { error: 'Too many requests. Try again in an hour.' },
-        { status: 429 }
-      )
-    }
-
-    await kv.set(rateLimitKey, String(count + 1), { ex: 3600 })
-
-    const record = {
-      recipientName,
-      recipientEmail,
-      watermarkText,
-      originalFilename: filename,
-      createdAt: new Date().toISOString(),
-      ipHash,
-    }
-
-    // Store — expires in 90 days (7776000 seconds)
-    await kv.set(`wm:${watermarkId}`, JSON.stringify(record), { ex: 7776000 })
-
     return NextResponse.json({ success: true, watermarkId }, { status: 200 })
-
   } catch (error) {
     console.error('[fingerprint] error:', error)
     return NextResponse.json({ error: 'Server error' }, { status: 500 })
