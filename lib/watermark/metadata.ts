@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument } from '@cantoo/pdf-lib'
 
 export interface MetadataConfig {
   text: string
@@ -6,19 +6,16 @@ export interface MetadataConfig {
   recipientEmail: string
 }
 
+// Layer 3 — metadata mark. No recipient name/email here: PDF properties
+// are readable by anyone, so they must not leak PII.
 export async function addMetadataLayer(
   pdfDoc: PDFDocument,
-  config: MetadataConfig,
-  watermarkId: string
+  _config: MetadataConfig,
+  token: string,
 ): Promise<void> {
-  pdfDoc.setAuthor(`GhostMark | Recipient: ${config.recipientName}`)
-  pdfDoc.setSubject(`Watermarked — ID: ${watermarkId}`)
-  pdfDoc.setKeywords([
-    'ghostmark',
-    `id:${watermarkId}`,
-    `recipient:${config.recipientEmail}`,
-    config.text,
-  ])
-  pdfDoc.setCreator('GhostMark — watermarkpdf.vercel.app')
-  pdfDoc.setProducer('GhostMark v1.0.0')
+  pdfDoc.setAuthor('GhostMark')
+  pdfDoc.setSubject(`Watermarked — ID: ${token}`)
+  pdfDoc.setKeywords(['ghostmark', `id:${token}`])
+  pdfDoc.setCreator('GhostMark')
+  pdfDoc.setProducer('GhostMark v2.0.0')
 }

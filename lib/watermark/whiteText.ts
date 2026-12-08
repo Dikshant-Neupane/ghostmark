@@ -1,34 +1,37 @@
-import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib'
+import { PDFDocument, rgb, degrees, StandardFonts } from '@cantoo/pdf-lib'
 
-export async function addWhiteTextLayer(
-  pdfDoc: PDFDocument,
-  text: string
-): Promise<void> {
+// Layer 1 — subtle tiled stamp. Non-zero opacity so it survives viewers
+// and converters instead of vanishing like a fully transparent layer.
+export async function addVisualLayer(pdfDoc: PDFDocument, text: string): Promise<void> {
   const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
-  const pages = pdfDoc.getPages()
+  const size = 11
+  const textWidth = font.widthOfTextAtSize(text, size)
 
-  for (const page of pages) {
+  for (const page of pdfDoc.getPages()) {
     const { width, height } = page.getSize()
-
-    const cols = 4
-    const rows = 5
-    const cellWidth  = width  / cols
+    const rotation = page.getRotation().angle
+    // Tile density follows page size and stamp width.
+    const cols = Math.min(6, Math.max(2, Math.floor(width / (textWidth + 60))))
+    const rows = Math.min(8, Math.max(3, Math.floor(height / 130)))
+    const cellWidth = width / cols
     const cellHeight = height / rows
 
     for (let row = 0; row < rows; row++) {
       for (let col = 0; col < cols; col++) {
         page.drawText(text, {
-          x: cellWidth  * col + cellWidth  / 2 - 40,
+          x: cellWidth * col + (cellWidth - textWidth) / 2,
           y: cellHeight * row + cellHeight / 2,
-          size: 11,
+          size,
           font,
-          color: rgb(0, 0, 0),
-          rotate: degrees(-18),
-          opacity: 0,
-          // opacity: 0 = completely invisible in PDF on ANY background
-          // Word/Google Docs ignore opacity during conversion → text appears as black
+          color: rgb(0.45, 0.45, 0.45),
+          // Compensate page rotation so the tile stays diagonal to the reader.
+          rotate: degrees(-18 - rotation),
+          opacity: 0.07,
         })
       }
     }
   }
 }
+
+// Backwards-compatible alias.
+export const addWhiteTextLayer = addVisualLayer

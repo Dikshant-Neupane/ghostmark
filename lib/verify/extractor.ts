@@ -1,38 +1,48 @@
-import { decodeFingerprint } from '../watermark/unicodeFingerprint'
+import { decodeZeroWidth } from '../watermark/unicodeFingerprint'
+import { TOKEN_PATTERN, UUID_PATTERN } from '../records/token'
+
+export type ExtractMethod =
+  | 'gm-id' | 'token' | 'ghostmark-id' | 'metadata' | 'unicode' | 'legacy-uuid' | 'none'
 
 export interface ExtractionResult {
-  watermarkId: string | null
-  method: 'unicode' | 'metadata' | 'none'
+  token: string | null
+  watermarkId: string | null // legacy alias of token
+  method: ExtractMethod
+  layersMatched: ('visual' | 'text' | 'metadata')[]
 }
 
-function extractFromMetadata(text: string): string | null {
-  // Pattern 1: "id:{uuid}" — written by metadata.ts into Keywords
-  const match1 = text.match(
-    /id:([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})/i
-  )
-  if (match1) return match1[1]
+const TOKEN_SRC = 'GM-[0-9A-HJ-KM-NP-TV-Z]{10}'
+const UUID_SRC = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 
-  // Pattern 2: "GhostMarkID:{uuid}" — written by unicodeFingerprint.ts
-  const match2 = text.match(
-    /GhostMarkID[:\s]+([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})/i
-  )
-  if (match2) return match2[1]
-
-  return null
+function none(): ExtractionResult {
+  return { token: null, watermarkId: null, method: 'none', layersMatched: [] }
 }
 
+function hit(token: string, method: ExtractMethod, layers: ExtractionResult['layersMatched']): ExtractionResult {
+  return { token, watermarkId: token, method, layersMatched: layers }
+}
+
+// Priority: explicit GM_ID marker > GhostMarkID > id: metadata > bare
+// token > legacy UUID > zero-width decode.
 export function extractFromText(rawText: string): ExtractionResult {
-  // Try unicode fingerprint first — most reliable
-  const fromUnicode = decodeFingerprint(rawText)
-  if (fromUnicode) {
-    return { watermarkId: fromUnicode, method: 'unicode' }
-  }
+  let m = rawText.match(new RegExp(`GM_ID:(${TOKEN_SRC})`))
+  if (m) return hit(m[1], 'gm-id', ['text'])
 
-  // Fallback: look for metadata pattern written by metadata.ts
-  const fromMeta = extractFromMetadata(rawText)
-  if (fromMeta) {
-    return { watermarkId: fromMeta, method: 'metadata' }
-  }
+  m = rawText.match(new RegExp(`GhostMarkID[:\\s]+(${TOKEN_SRC}|${UUID_SRC})`, 'i'))
+  if (m) return hit(m[1], 'ghostmark-id', ['metadata'])
 
-  return { watermarkId: null, method: 'none' }
+  m = rawText.match(new RegExp(`id:(${TOKEN_SRC}|${UUID_SRC})`, 'i'))
+  if (m) return hit(m[1], 'metadata', ['metadata'])
+
+  m = rawText.match(new RegExp(TOKEN_SRC))
+  if (m) return hit(m[0], 'token', ['text'])
+
+  m = rawText.match(new RegExp(UUID_SRC, 'i'))
+  if (m) return hit(m[0], UUID_PATTERN.test(m[0]) ? 'legacy-uuid' : 'legacy-uuid', [])
+
+  const decoded = decodeZeroWidth(rawText)
+  if (decoded) {
+    return hit(decoded, 'unicode', TOKEN_PATTERN.test(decoded) ? [] : [])
+  }
+  return none()
 }

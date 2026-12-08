@@ -1,5 +1,6 @@
-import { decodeFingerprint } from '../watermark/unicodeFingerprint'
+import { extractFromText } from './extractor'
 
+// Legacy helper kept for existing imports.
 export function extractWatermarkId(text: string): string | null {
-  return decodeFingerprint(text)
+  return extractFromText(text).token
 }
