@@ -3,7 +3,7 @@
 import React, { useState, useRef } from 'react'
 import Link from 'next/link'
 import { Navbar } from '@/components/Navbar'
-import { LoadingScreen } from '@/components/LoadingScreen'
+import { validatePDFFile } from '@/lib/security/fileValidator'
 import { applyWatermark } from '@/lib/watermark/engine'
 import { LayerCard } from '@/components/LayerCard'
 
@@ -14,8 +14,18 @@ export default function ProtectPage() {
   const [recipientEmail, setRecipientEmail] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
+  const [token, setToken] = useState<string | null>(null)
+  const [kvNotice, setKvNotice] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   
+  const [lockMode, setLockMode] = useState<'none' | 'edit' | 'open'>('none')
+  const [ownerPassword, setOwnerPassword] = useState('')
+  const [ownerPasswordConfirm, setOwnerPasswordConfirm] = useState('')
+  const [openPassword, setOpenPassword] = useState('')
+  const [openPasswordConfirm, setOpenPasswordConfirm] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [allowPrint, setAllowPrint] = useState(false)
   const [layer1, setLayer1] = useState(true)
   const [layer2, setLayer2] = useState(true)
   const [layer3, setLayer3] = useState(true)
@@ -40,41 +50,79 @@ export default function ProtectPage() {
     setIsDragging(false)
     const droppedFile = e.dataTransfer.files[0]
     if (droppedFile && droppedFile.type === 'application/pdf') {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl)
       setFile(droppedFile)
-      setDownloadUrl(null)
+      setDownloadUrl(null); setToken(null); setErrorMsg('')
     }
   }
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0]
     if (selectedFile) {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl)
       setFile(selectedFile)
-      setDownloadUrl(null)
+      setDownloadUrl(null); setToken(null); setErrorMsg('')
     }
   }
 
-  const handleGenerate = async () => {
-    if (!file) return
-    setIsProcessing(true)
-  }
-
   const processFile = async () => {
-    if (!file) return
-
+    if (!file || isProcessing) return
+    setIsProcessing(true)
+    setErrorMsg('')
     try {
+      if (lockMode !== 'none') {
+        if (ownerPassword.length < 8) throw new Error('Owner password must be at least 8 characters.')
+        if (ownerPassword !== ownerPasswordConfirm) throw new Error('Owner passwords do not match.')
+      }
+      if (lockMode === 'open') {
+        if (openPassword.length < 12) throw new Error('Open password must be at least 12 characters.')
+        if (openPassword !== openPasswordConfirm) throw new Error('Open passwords do not match.')
+        if (openPassword === ownerPassword) throw new Error('Open and owner passwords must be different.')
+      }
+      const validation = await validatePDFFile(file)
+      if (!validation.valid) throw new Error(validation.error ?? 'Invalid PDF file.')
+
       const arrayBuffer = await file.arrayBuffer()
       const result = await applyWatermark(arrayBuffer, {
-        text: watermarkText,
+        text: watermarkText || 'CONFIDENTIAL',
         recipientName: recipientName || 'Unknown',
-        recipientEmail: recipientEmail || 'unknown@domain.com',
+        recipientEmail: recipientEmail || '',
+        layers: { visual: layer1, text: layer2, metadata: layer3 },
+        ...(lockMode !== 'none'
+          ? { lock: { mode: lockMode, ownerPassword, ...(lockMode === 'open' ? { openPassword } : {}), allowPrint } }
+          : {}),
       })
+      setToken(result.token)
 
+      // Save the tracking record (token + recipient + label only, never the PDF).
+      try {
+        const res = await fetch('/api/records', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: result.token,
+            recipientName: recipientName || 'Unknown',
+            ...(recipientEmail ? { recipientEmail } : {}),
+            documentLabel: file.name,
+            layersApplied: result.layersApplied,
+            locked: result.locked,
+            ...(result.lockMode ? { lockMode: result.lockMode } : {}),
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        setKvNotice(data.kvConfigured === false)
+        if (data.kvConfigured !== false) {
+          const local = JSON.parse(localStorage.getItem('ghostmark-records') ?? '[]')
+          local.unshift({ token: result.token, recipientName: recipientName || 'Unknown', documentLabel: file.name, createdAt: new Date().toISOString() })
+          localStorage.setItem('ghostmark-records', JSON.stringify(local.slice(0, 50)))
+        }
+      } catch { setKvNotice(true) }
+
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl)
       const blob = new Blob([result.pdfBytes as unknown as BlobPart], { type: 'application/pdf' })
-      const url = URL.createObjectURL(blob)
-      setDownloadUrl(url)
+      setDownloadUrl(URL.createObjectURL(blob))
     } catch (err) {
-      console.error('Watermarking failed:', err)
-      alert('Failed to watermark PDF.')
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to watermark PDF.')
     } finally {
       setIsProcessing(false)
     }
@@ -98,7 +146,19 @@ export default function ProtectPage() {
                 </svg>
               </div>
               <h2 style={{ fontSize: 24, fontWeight: 700, fontFamily: 'var(--font-serif)', marginBottom: 8, color: 'var(--color-text-primary)' }}>Protected & Ready!</h2>
-              <p style={{ color: 'var(--color-text-secondary)', marginBottom: 32 }}>Your invisible watermark has been embedded successfully.</p>
+              <p style={{ color: 'var(--color-text-secondary)', marginBottom: 16 }}>Your watermark has been embedded successfully.</p>
+              {token && (
+                <div style={{ marginBottom: 16 }}>
+                  <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 6 }}>Tracking ID — keep this to trace a leak</p>
+                  <code style={{ fontSize: 18, fontWeight: 700, letterSpacing: '0.05em' }}>{token}</code>
+                  <button onClick={() => navigator.clipboard.writeText(token)} style={{ marginLeft: 10, fontSize: 12, cursor: 'pointer' }}>Copy</button>
+                </div>
+              )}
+              {kvNotice && (
+                <p style={{ fontSize: 12, color: '#6E4E00', background: 'var(--color-warning-bg)', borderRadius: 8, padding: '10px 12px', marginBottom: 16 }}>
+                  This PDF is valid and self-verifying, but no registry record was saved (Vercel KV is not configured). Anyone with the file can still be traced by its embedded token via Verify&apos;s direct decode.
+                </p>
+              )}
               
               <a
                 href={downloadUrl}
@@ -109,7 +169,7 @@ export default function ProtectPage() {
               </a>
               <br />
               <button
-                onClick={() => { setFile(null); setDownloadUrl(null) }}
+                onClick={() => { if (downloadUrl) URL.revokeObjectURL(downloadUrl); setFile(null); setDownloadUrl(null); setToken(null) }}
                 style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', textDecoration: 'underline', cursor: 'pointer', fontSize: 13 }}
               >
                 Protect another document
@@ -263,8 +323,67 @@ export default function ProtectPage() {
                   </div>
                 </div>
 
+                <div style={{ marginTop: 18, border: '1px solid var(--color-border-light)', borderRadius: 10, padding: '14px 16px' }}>
+                  <label style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 8 }}>
+                    Lock this PDF (optional)
+                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                    <label style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      <input type="radio" name="lockmode" checked={lockMode === 'none'} onChange={() => setLockMode('none')} /> No lock
+                    </label>
+                    <label style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      <input type="radio" name="lockmode" checked={lockMode === 'edit'} onChange={() => setLockMode('edit')} /> <strong>Edit lock (weak)</strong> — opens freely; permission flags discourage editing/copying. Any tool (e.g. qpdf) can strip this instantly, so treat it as discouragement only.
+                    </label>
+                    <label style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+                      <input type="radio" name="lockmode" checked={lockMode === 'open'} onChange={() => setLockMode('open')} /> <strong>Open + edit lock (recommended for sensitive documents)</strong> — recipients need the open password just to view the file, plus a separate owner password for edit rights. AES-256 encryption.
+                    </label>
+                  </div>
+                  {lockMode !== 'none' && (
+                    <>
+                      {lockMode === 'open' && (
+                        <div style={{ display: 'flex', gap: 12, marginBottom: 10 }}>
+                          <input type={showPassword ? 'text' : 'password'} value={openPassword} onChange={(e) => setOpenPassword(e.target.value)}
+                            placeholder="Open password (min 12 chars)" autoComplete="new-password"
+                            style={{ flex: 1, padding: '10px 12px', border: '1px solid var(--color-border-medium)', borderRadius: 6, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }} />
+                          <input type={showPassword ? 'text' : 'password'} value={openPasswordConfirm} onChange={(e) => setOpenPasswordConfirm(e.target.value)}
+                            placeholder="Confirm open password" autoComplete="new-password"
+                            style={{ flex: 1, padding: '10px 12px', border: '1px solid var(--color-border-medium)', borderRadius: 6, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }} />
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', gap: 12 }}>
+                        <input type={showPassword ? 'text' : 'password'} value={ownerPassword} onChange={(e) => setOwnerPassword(e.target.value)}
+                          placeholder="Owner password (min 8 chars)" autoComplete="new-password"
+                          style={{ flex: 1, padding: '10px 12px', border: '1px solid var(--color-border-medium)', borderRadius: 6, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }} />
+                        <input type={showPassword ? 'text' : 'password'} value={ownerPasswordConfirm} onChange={(e) => setOwnerPasswordConfirm(e.target.value)}
+                          placeholder="Confirm owner password" autoComplete="new-password"
+                          style={{ flex: 1, padding: '10px 12px', border: '1px solid var(--color-border-medium)', borderRadius: 6, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }} />
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
+                        <button type="button" onClick={() => setShowPassword(!showPassword)} style={{ background: 'none', border: 'none', fontSize: 11, color: 'var(--color-accent)', cursor: 'pointer', padding: 0 }}>{showPassword ? 'Hide' : 'Show'} passwords</button>
+                        <label style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                          <input type="checkbox" checked={allowPrint} onChange={(e) => setAllowPrint(e.target.checked)} /> Allow printing
+                        </label>
+                      </div>
+                      {allowPrint && (
+                        <p style={{ fontSize: 11, color: '#6E4E00', marginTop: 6 }}>Warning: printing to PDF creates a clean copy that loses the text and metadata watermark layers.</p>
+                      )}
+                      <p style={{ fontSize: 11, color: '#B3261E', lineHeight: 1.5, marginTop: 8 }}>
+                        There is no recovery: if you lose the owner password, even you cannot regain edit rights. We never store or transmit these passwords — they never leave this browser; only &ldquo;locked: yes + mode&rdquo; is saved with the tracking record.
+                      </p>
+                    </>
+                  )}
+                  <p style={{ fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.5, marginTop: 8 }}>
+                    Locking discourages editing and conversion in Adobe, Word and Google Docs and blocks it there — it is not unbreakable DRM: a file that can be opened can ultimately be stripped by determined tools. Denying copy/extract also blocks screen readers and legitimate text search (content-accessibility extraction stays allowed where the reader supports it).
+                  </p>
+                </div>
+                {errorMsg && (
+                  <p style={{ marginTop: 16, fontSize: 13, color: '#B3261E', background: '#FDECEA', borderRadius: 8, padding: '10px 12px' }}>{errorMsg}</p>
+                )}
+                <p style={{ marginTop: 16, fontSize: 11, color: 'var(--color-text-muted)', lineHeight: 1.5 }}>
+                  Your PDF bytes never leave this browser. Only the tracking record (token, recipient, document label) is saved to Vercel KV when it is configured. Whether each layer survives conversion to Word or Google Docs varies by converter.
+                </p>
                 <button
-                  onClick={handleGenerate}
+                  onClick={processFile}
                   disabled={!file || isProcessing}
                   style={{
                     marginTop: 22, width: '100%', padding: 12,
@@ -416,12 +535,6 @@ export default function ProtectPage() {
         </div>
       </main>
 
-      {isProcessing && (
-        <LoadingScreen
-          watermarkText={watermarkText}
-          onComplete={processFile}
-        />
-      )}
     </>
   )
 }

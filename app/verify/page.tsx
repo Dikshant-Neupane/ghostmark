@@ -1,280 +1,170 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef } from 'react'
 import { Navbar } from '@/components/Navbar'
 import { extractFromText } from '@/lib/verify/extractor'
+import { scanPdf, LockedPdfError } from '@/lib/verify/scanPdf'
 
-interface VerifyResponse {
-  found: boolean
-  recipientName?: string
+interface RegistryRecord {
+  token: string
+  recipientName: string
   recipientEmail?: string
-  watermarkText?: string
-  originalFilename?: string
-  createdAt?: string
+  documentLabel: string
+  createdAt: string
+  layersApplied: string[]
+}
+
+interface Report {
+  token: string
+  layersMatched: string[]
+  confidence: 'high' | 'medium'
+  record: RegistryRecord | null
+  kvConfigured: boolean
 }
 
 export default function VerifyPage() {
+  const [mode, setMode] = useState<'pdf' | 'paste'>('pdf')
   const [file, setFile] = useState<File | null>(null)
+  const [pasted, setPasted] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [result, setResult] = useState<VerifyResponse | null>(null)
+  const [report, setReport] = useState<Report | null>(null)
+  const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState('')
+  const [needsPassword, setNeedsPassword] = useState(false)
+  const [pdfPassword, setPdfPassword] = useState('')
+  const [lockedNote, setLockedNote] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    // Initialize worker dynamically
-    const initPdf = async () => {
-      const pdfjs = await import('pdfjs-dist')
-      pdfjs.GlobalWorkerOptions.workerSrc = `//cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.js`
-    }
-    initPdf()
-  }, [])
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0]
-    if (selectedFile) {
-      setFile(selectedFile)
-      setError('')
-      setResult(null)
-    }
-  }
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault()
-  }
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault()
-    const droppedFile = e.dataTransfer.files[0]
-    if (droppedFile && droppedFile.type === 'application/pdf') {
-      setFile(droppedFile)
-      setError('')
-      setResult(null)
-    }
+  const lookup = async (token: string, layersMatched: string[], method: string) => {
+    let record: RegistryRecord | null = null
+    let kvConfigured = true
+    try {
+      const res = await fetch(`/api/verify?token=${encodeURIComponent(token)}`)
+      const data = await res.json()
+      kvConfigured = data.kvConfigured !== false
+      if (data.found) record = data.record as RegistryRecord
+    } catch { kvConfigured = false }
+    setReport({
+      token,
+      layersMatched,
+      // Metadata or a plain GM_ID marker is strong; zero-width alone is weaker.
+      confidence: method === 'unicode' ? 'medium' : 'high',
+      record,
+      kvConfigured,
+    })
   }
 
   const handleVerify = async () => {
-    if (!file) return
-
-    setIsLoading(true)
-    setError('')
-    setResult(null)
-
+    setIsLoading(true); setError(''); setReport(null); setNotFound(false)
     try {
-      const arrayBuffer = await file.arrayBuffer()
-      const pdfjsLib = await import('pdfjs-dist')
-      
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
-      let fullText = ''
-
-      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-        const page = await pdf.getPage(pageNum)
-        const content = await page.getTextContent()
-        const pageText = content.items
-          .map((item) => ('str' in item ? item.str : ''))
-          .join(' ')
-        fullText += pageText + '\n'
-      }
-
-      // Add metadata extraction directly here just in case pdfjsLib has it
-      const metadata = await pdf.getMetadata()
-      const metaString = JSON.stringify(metadata)
-
-      const combinedSource = fullText + ' ' + metaString
-      
-      const extraction = extractFromText(combinedSource)
-
-      if (!extraction.watermarkId) {
-        setIsLoading(false)
-        setResult({ found: false })
+      if (mode === 'paste') {
+        const r = extractFromText(pasted)
+        if (!r.token) { setNotFound(true); return }
+        await lookup(r.token, r.layersMatched, r.method)
         return
       }
-
-      const res = await fetch('/api/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ watermarkId: extraction.watermarkId }),
-      })
-
-      if (!res.ok) {
-        throw new Error('Verification failed')
-      }
-
-      const data = await res.json()
-      setResult(data)
+      if (!file) return
+      if (file.size > 25 * 1024 * 1024) throw new Error('File too large. Maximum size is 25 MB.')
+      const scan = await scanPdf(await file.arrayBuffer(), pdfPassword || undefined)
+      setLockedNote(scan.locked)
+      if (!scan.token) { setNotFound(true); return }
+      await lookup(scan.token, scan.layersMatched, scan.method)
     } catch (err) {
       console.error(err)
-      setError('An error occurred while verifying the file.')
+      if (err instanceof LockedPdfError) { setNeedsPassword(true); setError('Locked — enter the PDF password to scan this file.'); return }
+      setError(err instanceof Error ? err.message : 'An error occurred while verifying the file.')
     } finally {
       setIsLoading(false)
     }
   }
 
+  const reset = () => { setFile(null); setPasted(''); setReport(null); setNotFound(false); setError(''); setNeedsPassword(false); setPdfPassword(''); setLockedNote(false) }
+
   return (
     <>
       <Navbar />
-      <main className="min-h-screen bg-[var(--color-bg-primary)] flex flex-col items-center justify-center p-6 -mt-16">
-        <div className="w-full max-w-xl text-center mb-10">
-          <div className="mx-auto w-16 h-16 rounded-full bg-[var(--color-bg-secondary)] border border-[var(--color-border-medium)] flex items-center justify-center text-[var(--color-accent)] mb-6">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
-            </svg>
-          </div>
-          <h1 className="text-3xl font-bold text-[var(--color-text-primary)] mb-4 font-serif">
-            Verify a document.
-          </h1>
-          <p className="text-[var(--color-text-secondary)] mb-8">
-            Upload a suspicious PDF to trace its origin and find the recipient who leaked it.
+      <main className="min-h-screen bg-[var(--color-bg-primary)] flex flex-col items-center p-6">
+        <div className="w-full max-w-xl text-center mb-8 mt-10">
+          <h1 className="text-3xl font-bold text-[var(--color-text-primary)] mb-4 font-serif">Verify a document.</h1>
+          <p className="text-[var(--color-text-secondary)] mb-6">
+            Upload a suspicious PDF, or paste text copied from a converted Word / Google Docs file, to trace its tracking token.
           </p>
 
-          {!file ? (
+          <div className="flex gap-2 justify-center mb-6">
+            {(['pdf', 'paste'] as const).map((m) => (
+              <button key={m} onClick={() => { setMode(m); reset() }}
+                className={`px-4 py-2 rounded-lg text-sm font-medium border ${mode === m ? 'bg-[var(--color-text-primary)] text-[var(--color-bg-primary)]' : 'border-[var(--color-border-medium)] text-[var(--color-text-secondary)]'}`}>
+                {m === 'pdf' ? 'Upload PDF' : 'Paste text'}
+              </button>
+            ))}
+          </div>
+
+          {mode === 'pdf' ? (
             <div
-              className={`w-full border-2 border-dashed border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-xl p-16 flex flex-col items-center justify-center cursor-pointer transition-all hover:border-[var(--color-accent)] hover:bg-[var(--color-bg-primary)]`}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
+              className="w-full border-2 border-dashed border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-xl p-12 flex flex-col items-center justify-center cursor-pointer hover:border-[var(--color-accent)]"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f?.type === 'application/pdf') { setFile(f); setReport(null); setNotFound(false); setError('') } }}
               onClick={() => fileInputRef.current?.click()}
             >
-              <div className="mb-4 text-[var(--color-text-muted)]">
-                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="12" y1="18" x2="12" y2="12" />
-                  <line x1="9" y1="15" x2="15" y2="15" />
-                </svg>
-              </div>
-              <h3 className="text-lg font-medium text-[var(--color-text-primary)] mb-2">
-                Drop suspicious PDF here
-              </h3>
-              <p className="text-sm text-[var(--color-text-muted)]">
-                or click to browse local files
-              </p>
-              
-              <input
-                type="file"
-                accept="application/pdf"
-                className="hidden"
-                ref={fileInputRef}
-                onChange={handleFileSelect}
-              />
+              <h3 className="text-lg font-medium text-[var(--color-text-primary)] mb-2">{file ? file.name : 'Drop suspicious PDF here'}</h3>
+              <p className="text-sm text-[var(--color-text-muted)]">{file ? `${(file.size / 1024 / 1024).toFixed(2)} MB — click to change` : 'or click to browse local files'}</p>
+              <input type="file" accept="application/pdf" className="hidden" ref={fileInputRef}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setReport(null); setNotFound(false); setError('') } }} />
             </div>
           ) : (
-            <div className="w-full bg-[var(--color-bg-secondary)] border border-[var(--color-border-light)] rounded-xl shadow-lg p-6 text-left">
-              <div className="flex items-center justify-between mb-6 pb-6 border-b border-[var(--color-border-light)]">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded bg-[var(--color-bg-surface)] flex items-center justify-center text-[var(--color-text-secondary)]">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                      <polyline points="14 2 14 8 20 8" />
-                    </svg>
-                  </div>
-                  <div>
-                    <p className="font-medium text-[var(--color-text-primary)] truncate max-w-[200px]">
-                      {file.name}
-                    </p>
-                    <p className="text-xs text-[var(--color-text-muted)]">
-                      {(file.size / 1024 / 1024).toFixed(2)} MB
-                    </p>
-                  </div>
-                </div>
-                
-                <button 
-                  onClick={() => {
-                    setFile(null)
-                    setResult(null)
-                    setError('')
-                  }}
-                  className="text-xs text-[var(--color-text-secondary)] hover:text-[var(--color-accent)] transition-colors"
-                  disabled={isLoading}
-                >
-                  Remove
-                </button>
+            <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={8}
+              placeholder="Paste text copied from the leaked document…"
+              className="w-full border border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-xl p-4 text-sm text-left" />
+          )}
+
+          {needsPassword && mode === 'pdf' && (
+            <input type="password" value={pdfPassword} onChange={(e) => setPdfPassword(e.target.value)}
+              placeholder="PDF password" autoComplete="off"
+              className="mt-4 w-full border border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-lg p-3 text-sm" />
+          )}
+          {lockedNote && !needsPassword && (
+            <div className="mt-4 p-3 bg-amber-50 text-amber-800 rounded-lg text-xs">This PDF is locked (permission-encrypted). It was unlocked for scanning with its empty open password; layers were extracted normally.</div>
+          )}
+          {error && <div className="mt-4 p-4 bg-red-50 text-red-700 rounded-lg text-sm">{error}</div>}
+
+          {!report && !notFound && (
+            <button onClick={handleVerify} disabled={isLoading || (mode === 'pdf' ? !file : !pasted.trim())}
+              className="mt-6 w-full bg-[var(--color-text-primary)] text-[var(--color-bg-primary)] font-medium py-3 rounded-lg disabled:opacity-50">
+              {isLoading ? 'Extracting forensic layers…' : 'Run Verification Scan'}
+            </button>
+          )}
+
+          {notFound && (
+            <div className="mt-6 bg-[var(--color-bg-secondary)] border border-[var(--color-border-light)] rounded-xl p-6">
+              <h3 className="text-lg font-bold text-[var(--color-text-primary)] mb-2">No GhostMark detected</h3>
+              <p className="text-sm text-[var(--color-text-secondary)]">No tracking token was found. The file may be an original copy, or its layers were stripped in conversion.</p>
+              <button onClick={reset} className="mt-4 text-sm font-medium border border-[var(--color-border-medium)] rounded-lg px-4 py-2">Try again</button>
+            </div>
+          )}
+
+          {report && (
+            <div className="mt-6 text-left bg-[var(--color-bg-secondary)] border border-[var(--color-border-light)] rounded-xl p-6">
+              <h3 className="text-lg font-bold text-[var(--color-text-primary)] mb-4">Token found — direct decode</h3>
+              <div className="grid grid-cols-2 gap-4">
+                <div><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Tracking token</p><p className="text-sm font-bold">{report.token}</p></div>
+                <div><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Confidence</p><p className="text-sm font-medium capitalize">{report.confidence}</p></div>
+                <div className="col-span-2"><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Layers matched</p><p className="text-sm">{report.layersMatched.length ? report.layersMatched.join(', ') : 'token pattern only'}</p></div>
+                {report.record ? (
+                  <>
+                    <div><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Recipient</p><p className="text-sm font-medium">{report.record.recipientName}</p></div>
+                    <div><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Recipient email</p><p className="text-sm font-medium">{report.record.recipientEmail ?? '—'}</p></div>
+                    <div><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Document</p><p className="text-sm">{report.record.documentLabel}</p></div>
+                    <div><p className="text-xs uppercase font-semibold text-[var(--color-text-muted)] mb-1">Issued</p><p className="text-sm">{new Date(report.record.createdAt).toLocaleString()}</p></div>
+                  </>
+                ) : (
+                  <p className="col-span-2 text-sm text-[var(--color-text-secondary)]">
+                    {report.kvConfigured
+                      ? 'This token was decoded directly from the document but has no registry record (it may have expired after 90 days).'
+                      : 'Registry lookup unavailable (Vercel KV not configured) — the token above was decoded directly from the document.'}
+                  </p>
+                )}
               </div>
-
-              {error && (
-                <div className="mb-6 p-4 bg-red-50 text-red-700 rounded-lg text-sm flex items-start gap-3">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  {error}
-                </div>
-              )}
-
-              {!result ? (
-                <button
-                  onClick={handleVerify}
-                  disabled={isLoading}
-                  className="w-full bg-[var(--color-text-primary)] hover:bg-black text-[var(--color-bg-primary)] font-medium py-3 rounded-lg transition-all shadow disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                >
-                  {isLoading ? (
-                    <>
-                      <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                      </svg>
-                      Extracting forensic layers...
-                    </>
-                  ) : (
-                    'Run Verification Scan'
-                  )}
-                </button>
-              ) : (
-                <div className="mt-2 text-center animate-in zoom-in duration-300">
-                  {result.found ? (
-                    <>
-                      <div className="w-16 h-16 rounded-full bg-green-100 text-green-600 flex items-center justify-center mx-auto mb-4">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      </div>
-                      <h3 className="text-lg font-bold text-[var(--color-text-primary)] mb-6">
-                        Match Found
-                      </h3>
-                      
-                      <div className="grid grid-cols-2 gap-4 text-left border border-[var(--color-border-light)] rounded-lg p-5">
-                        <div className="col-span-2 sm:col-span-1">
-                          <p className="text-xs text-[var(--color-text-muted)] uppercase font-semibold mb-1">Recipient Name</p>
-                          <p className="text-sm font-medium text-[var(--color-text-primary)]">{result.recipientName}</p>
-                        </div>
-                        <div className="col-span-2 sm:col-span-1">
-                          <p className="text-xs text-[var(--color-text-muted)] uppercase font-semibold mb-1">Recipient Email</p>
-                          <p className="text-sm font-medium text-[var(--color-text-primary)]">{result.recipientEmail}</p>
-                        </div>
-                        <div className="col-span-2 mt-2">
-                          <p className="text-xs text-[var(--color-text-muted)] uppercase font-semibold mb-1">Original Watermark Text</p>
-                          <p className="text-sm font-medium text-[var(--color-text-primary)]">{result.watermarkText}</p>
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="w-16 h-16 rounded-full bg-gray-100 text-gray-500 flex items-center justify-center mx-auto mb-4">
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                          <circle cx="12" cy="12" r="10" />
-                          <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
-                        </svg>
-                      </div>
-                      <h3 className="text-lg font-bold text-[var(--color-text-primary)] mb-2">
-                        Clean Document
-                      </h3>
-                      <p className="text-sm text-[var(--color-text-secondary)] mb-4">
-                        No GhostMark layers were detected in this file. It may be an original copy or have had layers successfully stripped.
-                      </p>
-                    </>
-                  )}
-                  
-                  <button
-                    onClick={() => {
-                      setFile(null)
-                      setResult(null)
-                      setError('')
-                    }}
-                    className="mt-6 w-full text-sm font-medium text-[var(--color-text-primary)] border border-[var(--color-border-medium)] rounded-lg py-2 hover:bg-[var(--color-bg-primary)] transition-colors"
-                  >
-                    Verify Another File
-                  </button>
-                </div>
-              )}
+              <button onClick={reset} className="mt-6 w-full text-sm font-medium border border-[var(--color-border-medium)] rounded-lg py-2">Verify another</button>
             </div>
           )}
         </div>

@@ -1,18 +1,48 @@
 # GhostMark
 
-> Invisible PDF watermarks that reveal themselves in Word & Google Docs.
+> PDF watermarks you can trace: a visible-in-conversion tile stamp, a machine-readable tracking token, and a metadata mark.
 
 ## What it does
 
-GhostMark adds a hidden tracking layer to your PDFs. The watermark is invisible in the PDF but appears clearly when someone converts the document to Word or Google Docs — letting you trace exactly who leaked your file.
+GhostMark adds three watermark layers to a PDF, entirely in your browser. Each copy gets a unique tracking token — `GM-` plus 10 Crockford-Base32 characters (e.g. `GM-7X92K4M8PQ`) — so a leaked copy can be traced back to its recipient.
 
 ### Three protection layers
 
-1. **White tile stamp** — Faint diagonal grid on every page. Near-invisible in PDF, visible after conversion.
-2. **Unicode fingerprint** — Hidden annotation in PDF data. Survives any format conversion.
-3. **Metadata mark** — ID written to PDF Author & Keywords. Visible in File → Properties.
+1. **Visual tile stamp** — a subtle diagonal tiled stamp (7% opacity, grey) on every page. Low contrast in the PDF; converters that flatten opacity can make it more visible.
+2. **Text fingerprint** — a plain `GM_ID:<token>` marker at the bottom of every page (extractable by any text extractor), plus a bonus zero-width encoding hidden in a first-page annotation.
+3. **Metadata mark** — the token written to PDF Subject / Keywords and a custom `GhostMarkID` Info field. Recipient name and email are **not** written into PDF metadata.
 
-**All processing happens in your browser.** Your PDF never leaves your device.
+How much of each layer survives conversion to Word or Google Docs varies by converter — GhostMark does not promise invisible-in-PDF / visible-after-conversion behaviour for any specific converter.
+
+**Your PDF never leaves your device.** Only the tracking record (token, recipient, document label) is sent to the registry when Vercel KV is configured.
+
+## Optional lock (honest limits)
+
+Protect offers two lock modes, applied after all watermark layers, using real PDF Standard Security encryption (AES-256, security handler revision 6, via `@cantoo/pdf-lib`):
+
+- **Edit lock (weak)** — the file opens freely; permission flags deny modify / copy / annotate / assemble (print denied unless you opt in). This is discouragement only: with an empty open password, tools like qpdf strip it instantly.
+- **Open + edit lock (recommended)** — recipients need an open password (min 12 chars) just to view the file, plus a different owner password holding edit rights.
+
+Permission flags are respected by Adobe and most office converters, but they are **not DRM**: a file that can be opened can ultimately be converted or stripped by determined tools. Denying print is the default because print-to-PDF produces a clean copy that loses the text and metadata layers; enabling print shows that warning inline. Denying copy/extract can also block screen readers and legitimate text search (content-accessibility extraction remains allowed).
+
+Passwords are handled **client-side only**: never sent to the API, never stored in KV, never logged. The registry records only `locked: true` and the lock mode. **There is no password recovery** — lose the owner password and nobody, including you, can regain edit rights. Locked files can still be verified: Verify detects the encryption, asks for the password, and extracts the layers after unlocking.
+
+## Verifying a leak
+
+Open **Verify**, upload the leaked PDF or paste text copied from a converted document. GhostMark extracts the token directly from the document (direct decode — works even with no registry), then, if KV is configured, looks the token up to show the recipient and issue date, with per-layer matches and a confidence rating.
+
+**Records** lists only the tokens generated in *your* browser (stored in localStorage) — there is no global list of everyone's watermarks.
+
+## API
+
+| Route | Purpose |
+|---|---|
+| `POST /api/records` | Save a record `{ token, recipientName, recipientEmail?, documentLabel, layersApplied }`. Returns `{ success:false, kvConfigured:false }` when KV is not configured — it never fakes success. Records expire after 90 days. |
+| `GET /api/verify?token=GM-...` | Look up a token (legacy UUIDs also accepted). Returns `{ found, kvConfigured, record? }`. |
+| `GET /api/health` | `ok` when KV answers a read, `degraded` (HTTP 200) when KV is not configured. Never writes to KV. |
+| `POST /api/fingerprint`, `POST /api/verify` | Backwards-compatible wrappers over the two routes above. |
+
+Both registry routes are rate-limited (atomic KV `INCR`, ~30/hour/IP, separate buckets per route).
 
 ## Getting started
 
@@ -20,41 +50,20 @@ GhostMark adds a hidden tracking layer to your PDFs. The watermark is invisible 
 git clone https://github.com/Dikshant-Neupane/ghostmark.git
 cd ghostmark
 npm install
-cp .env.example .env.local
-# Fill in your Vercel KV credentials (see .env.example for instructions)
+cp .env.example .env.local   # fill in KV values, or leave blank for direct-decode-only mode
 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-## Environment variables
-
-Copy `.env.example` to `.env.local` and fill in your values:
-
-```env
-KV_URL=...
-KV_REST_API_URL=...
-KV_REST_API_TOKEN=...
-KV_REST_API_READ_ONLY_TOKEN=...
-GITHUB_TOKEN=...
-NEXT_PUBLIC_APP_URL=https://watermarkpdf.vercel.app
-NEXT_PUBLIC_GITHUB_URL=https://github.com/Dikshant-Neupane/ghostmark
-```
-
-### Vercel KV setup
-
-1. Go to [vercel.com](https://vercel.com) → your project → Storage tab
-2. Click "Create Database" → choose KV
-3. Click ".env.local" tab → copy all 4 values
-4. Paste into your `.env.local` file
-
 ## Tech stack
 
-- **Next.js 14** (App Router)
-- **pdf-lib** (client-side PDF processing)
-- **pdfjs-dist** (PDF text extraction for verification)
+- **Next.js 16** (App Router) + React 19
+- **@cantoo/pdf-lib** (maintained pdf-lib fork, client-side processing + AES-256 encryption for the lock feature)
+- **pdfjs-dist** (PDF text/metadata extraction for verification, bundled worker — no CDN)
 - **Vercel KV** (watermark record storage)
 - **TypeScript** (strict mode)
+- **Vitest** (token, fingerprint, extractor and watermark round-trip tests)
 
 ## Scripts
 
@@ -62,6 +71,7 @@ NEXT_PUBLIC_GITHUB_URL=https://github.com/Dikshant-Neupane/ghostmark
 npm run dev       # Start development server
 npm run build     # Production build
 npm run lint      # ESLint check
+npm test          # Vitest suite
 npx tsc --noEmit  # TypeScript type check
 ```
 
@@ -69,9 +79,8 @@ npx tsc --noEmit  # TypeScript type check
 
 1. Push to GitHub
 2. Import project in Vercel
-3. Add KV database in Vercel Storage tab
-4. Environment variables are auto-populated by Vercel KV
-5. Deploy
+3. Add KV database in Vercel Storage tab (environment variables are auto-populated)
+4. Deploy
 
 ## License
 

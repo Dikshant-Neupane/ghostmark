@@ -7,6 +7,7 @@ import { LogoWordmark } from './Logo'
 const NAV_ITEMS = [
   { label: 'Protect', href: '/protect' },
   { label: 'Verify',  href: '/verify'  },
+  { label: 'Records', href: '/records' },
   { label: 'Blog',    href: '/blog'    },
 ]
 
