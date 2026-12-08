@@ -33,6 +33,9 @@ export function decodeZeroWidth(text: string): string | null {
 
 // Layer 2 — (a) plain GM_ID marker drawn on every page (pdfjs-extractable),
 // (b) bonus zero-width annotation + GhostMarkID Info key on page 1.
+// Marker placement is per-rotation and CropBox-aware: the displayed bottom
+// edge is a side edge in unrotated space for 90°/270° pages, and the text
+// angle in content space must be +rotation to read upright (probe-verified).
 export async function addTextFingerprint(pdfDoc: PDFDocument, token: string): Promise<void> {
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica)
   const marker = `GM_ID:${token}`
@@ -40,15 +43,23 @@ export async function addTextFingerprint(pdfDoc: PDFDocument, token: string): Pr
   const markerWidth = font.widthOfTextAtSize(marker, size)
 
   for (const page of pdfDoc.getPages()) {
-    const { width } = page.getSize()
-    const rotation = page.getRotation().angle
+    const crop = page.getCropBox()
+    const rotation = ((page.getRotation().angle % 360) + 360) % 360
+    let x: number, y: number
+    switch (rotation) {
+      case 90: // displayed bottom = unrotated right edge
+        x = crop.x + crop.width - 20; y = crop.y + (crop.height - markerWidth) / 2; break
+      case 180: // displayed bottom = unrotated top edge, text runs -x
+        x = crop.x + (crop.width + markerWidth) / 2; y = crop.y + crop.height - 20; break
+      case 270: // displayed bottom = unrotated left edge, text runs -y
+        x = crop.x + 20; y = crop.y + (crop.height + markerWidth) / 2; break
+      default: // 0 and non-right angles: unrotated bottom edge
+        x = crop.x + Math.max(12, (crop.width - markerWidth) / 2); y = crop.y + 14; break
+    }
     page.drawText(marker, {
-      x: Math.max(12, (width - markerWidth) / 2),
-      y: 14,
-      size,
-      font,
+      x, y, size, font,
       color: rgb(0.3, 0.3, 0.3),
-      rotate: degrees(-rotation),
+      rotate: degrees(rotation),
       opacity: 0.5,
     })
   }
@@ -77,6 +88,3 @@ export async function addTextFingerprint(pdfDoc: PDFDocument, token: string): Pr
     if (infoDict) infoDict.set(PDFName.of('GhostMarkID'), PDFString.of(token))
   }
 }
-
-export const addUnicodeFingerprint = addTextFingerprint
-export const decodeFingerprint = decodeZeroWidth

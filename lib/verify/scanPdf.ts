@@ -23,9 +23,10 @@ export async function scanPdf(data: ArrayBuffer, password?: string): Promise<Sca
     import.meta.url,
   ).toString()
 
-  // GhostMark-locked files carry an /Encrypt trailer but open with the
-  // empty user password; other files may need a real password.
-  const locked = new TextDecoder('latin1').decode(data.slice(-4096)).includes('/Encrypt')
+  // The /Encrypt dictionary sits in the trailer: match its reference
+  // pattern in the tail, not a bare substring anywhere in the file.
+  const tail = new TextDecoder('latin1').decode(data.slice(-16384))
+  const locked = /\/Encrypt\s+\d+\s+\d+\s+R/.test(tail)
 
   let pdf
   try {
@@ -35,29 +36,32 @@ export async function scanPdf(data: ArrayBuffer, password?: string): Promise<Sca
     throw err
   }
 
-  let fullText = ''
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const page = await pdf.getPage(pageNum)
-    const content = await page.getTextContent()
-    fullText += content.items.map((item) => ('str' in item ? item.str : '')).join(' ') + '\n'
-  }
+  try {
+    let fullText = ''
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum)
+      const content = await page.getTextContent()
+      fullText += content.items.map((item) => ('str' in item ? item.str : '')).join(' ') + '\n'
+    }
 
-  const metadata = await pdf.getMetadata().catch(() => null)
-  const metaString = metadata ? JSON.stringify(metadata) : ''
+    const metadata = await pdf.getMetadata().catch(() => null)
+    const metaString = metadata ? JSON.stringify(metadata) : ''
 
-  const fromText = extractFromText(fullText)
-  const fromMeta = extractFromText(metaString)
+    const fromText = extractFromText(fullText)
+    const fromMeta = extractFromText(metaString)
 
-  const layers = new Set<'visual' | 'text' | 'metadata'>()
-  if (fullText.includes('GM_ID:')) layers.add('text')
-  if (fromText.method === 'unicode') layers.add('text')
-  if (fromMeta.token) layers.add('metadata')
+    const layers = new Set<'visual' | 'text' | 'metadata'>()
+    if (fromText.token) for (const l of fromText.layersMatched) layers.add(l)
+    if (fromMeta.token) layers.add('metadata')
 
-  const primary = fromText.token ? fromText : fromMeta
-  return {
-    ...primary,
-    pageCount: pdf.numPages,
-    locked,
-    layersMatched: primary.token ? [...layers] : [],
+    const primary = fromText.token ? fromText : fromMeta
+    return {
+      ...primary,
+      pageCount: pdf.numPages,
+      locked,
+      layersMatched: primary.token ? [...layers] : [],
+    }
+  } finally {
+    await pdf.destroy()
   }
 }

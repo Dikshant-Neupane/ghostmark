@@ -7,14 +7,9 @@ import type { LayerName } from '../records/schema'
 
 export interface WatermarkConfig {
   text: string
-  recipientName: string
-  recipientEmail: string
   layers?: { visual: boolean; text: boolean; metadata: boolean }
   // Optional lock. Passwords never leave the browser / are never stored.
   lock?: LockOptions
-  /** @deprecated Use lock — maps to edit mode. */
-  ownerPassword?: string
-  allowPrint?: boolean
 }
 
 export interface LockOptions {
@@ -35,10 +30,31 @@ export interface WatermarkResult {
   lockMode: 'edit' | 'open' | null
 }
 
+// The visual stamp uses a WinAnsi standard font: characters outside
+// WinAnsi would render as garbage, so reject them with a clear error.
+const WINANSI_SAFE = /^[\x20-\x7E\u00A0-\u00FF\u20AC\u2018\u2019\u201C\u201D\u2013\u2014\u2026\u2022]*$/
+
+export function validateStampText(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) throw new Error('Watermark text is required.')
+  if (trimmed.length > 60) throw new Error('Watermark text must be 60 characters or fewer.')
+  if (!WINANSI_SAFE.test(trimmed)) {
+    throw new Error('Watermark text contains characters the stamp font cannot draw (Latin letters, numbers and common punctuation only).')
+  }
+  return trimmed
+}
+
 export async function applyWatermark(
   fileBuffer: ArrayBuffer,
   config: WatermarkConfig,
 ): Promise<WatermarkResult> {
+  const layers = config.layers ?? { visual: true, text: true, metadata: true }
+  if (!layers.visual && !layers.text && !layers.metadata) {
+    // A token embedded nowhere would be untraceable — refuse, don't fake it.
+    throw new Error('Select at least one protection layer.')
+  }
+  const stampText = layers.visual ? validateStampText(config.text) : config.text
+
   let pdfDoc: PDFDocument
   try {
     pdfDoc = await PDFDocument.load(fileBuffer)
@@ -51,12 +67,11 @@ export async function applyWatermark(
     throw new Error('This PDF has no pages.')
   }
 
-  const layers = config.layers ?? { visual: true, text: true, metadata: true }
   const token = generateToken()
   const layersApplied: LayerName[] = []
 
   if (layers.visual) {
-    await addVisualLayer(pdfDoc, config.text)
+    await addVisualLayer(pdfDoc, stampText)
     layersApplied.push('visual')
   }
   if (layers.text) {
@@ -64,17 +79,13 @@ export async function applyWatermark(
     layersApplied.push('text')
   }
   if (layers.metadata) {
-    await addMetadataLayer(pdfDoc, config, token)
+    await addMetadataLayer(pdfDoc, token)
     layersApplied.push('metadata')
   }
 
   // Optional lock, applied LAST, after every watermark layer.
   // AES-256 (security handler R6) via @cantoo/pdf-lib's encrypt().
-  const lock: LockOptions | undefined =
-    config.lock ??
-    (config.ownerPassword
-      ? { mode: 'edit', ownerPassword: config.ownerPassword, allowPrint: config.allowPrint }
-      : undefined)
+  const lock = config.lock
   let locked = false
   if (lock) {
     if (lock.ownerPassword.length < 8) {

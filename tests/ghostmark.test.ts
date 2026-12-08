@@ -75,8 +75,6 @@ describe('watermark round-trip', () => {
 
     const result = await applyWatermark(source.buffer as ArrayBuffer, {
       text: 'CONFIDENTIAL',
-      recipientName: 'Test Recipient',
-      recipientEmail: 'test@example.com',
       layers: { visual: true, text: true, metadata: true },
     })
     expect(result.token).toMatch(TOKEN_PATTERN)
@@ -102,8 +100,6 @@ describe('watermark round-trip', () => {
     const source = await doc.save()
     const result = await applyWatermark(source.buffer as ArrayBuffer, {
       text: 'CONFIDENTIAL',
-      recipientName: 'Test',
-      recipientEmail: '',
       layers: { visual: false, text: false, metadata: true },
     })
     expect(result.layersApplied).toEqual(['metadata'])
@@ -111,9 +107,7 @@ describe('watermark round-trip', () => {
 
   it('rejects a non-PDF buffer with a clear error', async () => {
     await expect(
-      applyWatermark(new ArrayBuffer(16), {
-        text: 'X', recipientName: 'T', recipientEmail: '',
-      }),
+      applyWatermark(new ArrayBuffer(16), { text: 'X' }),
     ).rejects.toThrow(/encrypted|corrupted/i)
   })
 })
@@ -129,7 +123,7 @@ describe('two-mode PDF lock', () => {
   it('edit mode: AES-256 R6 encrypted, opens with empty user password', async () => {
     const { PDFDocument } = await import('@cantoo/pdf-lib')
     const result = await applyWatermark(await makeSource(), {
-      text: 'CONFIDENTIAL', recipientName: 'Edit Locked', recipientEmail: '',
+      text: 'CONFIDENTIAL',
       lock: { mode: 'edit', ownerPassword: 'ownerpass123' },
     })
     expect(result.locked).toBe(true)
@@ -149,7 +143,7 @@ describe('two-mode PDF lock', () => {
 
   it('open mode: needs the open password, token survives unlocking (pdfjs scan)', async () => {
     const result = await applyWatermark(await makeSource(), {
-      text: 'CONFIDENTIAL', recipientName: 'Open Locked', recipientEmail: '',
+      text: 'CONFIDENTIAL',
       lock: { mode: 'open', openPassword: 'openpassword12', ownerPassword: 'ownerpass123' },
     })
     expect(result.lockMode).toBe('open')
@@ -175,7 +169,7 @@ describe('two-mode PDF lock', () => {
   })
 
   it('enforces password rules', async () => {
-    const base = { text: 'X', recipientName: 'T', recipientEmail: '' }
+    const base = { text: 'X' }
     await expect(applyWatermark(await makeSource(), {
       ...base, lock: { mode: 'edit', ownerPassword: 'short' },
     })).rejects.toThrow(/at least 8/)
