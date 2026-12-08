@@ -49,7 +49,7 @@ export default function ProtectPage() {
     e.stopPropagation()
     setIsDragging(false)
     const droppedFile = e.dataTransfer.files[0]
-    if (droppedFile && droppedFile.type === 'application/pdf') {
+    if (droppedFile && (droppedFile.type === 'application/pdf' || droppedFile.name.toLowerCase().endsWith('.pdf'))) {
       if (downloadUrl) URL.revokeObjectURL(downloadUrl)
       setFile(droppedFile)
       setDownloadUrl(null); setToken(null); setErrorMsg('')
@@ -85,8 +85,6 @@ export default function ProtectPage() {
       const arrayBuffer = await file.arrayBuffer()
       const result = await applyWatermark(arrayBuffer, {
         text: watermarkText || 'CONFIDENTIAL',
-        recipientName: recipientName || 'Unknown',
-        recipientEmail: recipientEmail || '',
         layers: { visual: layer1, text: layer2, metadata: layer3 },
         ...(lockMode !== 'none'
           ? { lock: { mode: lockMode, ownerPassword, ...(lockMode === 'open' ? { openPassword } : {}), allowPrint } }
@@ -110,17 +108,24 @@ export default function ProtectPage() {
           }),
         })
         const data = await res.json().catch(() => ({}))
-        setKvNotice(data.kvConfigured === false)
-        if (data.kvConfigured !== false) {
-          const local = JSON.parse(localStorage.getItem('ghostmark-records') ?? '[]')
-          local.unshift({ token: result.token, recipientName: recipientName || 'Unknown', documentLabel: file.name, createdAt: new Date().toISOString() })
-          localStorage.setItem('ghostmark-records', JSON.stringify(local.slice(0, 50)))
-        }
+        // Only an explicit success counts as saved — a 400/409/429/500
+        // body must never be reported as a saved record.
+        setKvNotice(!(res.ok && data.success === true))
       } catch { setKvNotice(true) }
+      // The local list is this browser's own token diary; it is kept even
+      // when the registry save failed, and Records re-check reports the
+      // registry status honestly.
+      try {
+        const local = JSON.parse(localStorage.getItem('ghostmark-records') ?? '[]')
+        local.unshift({ token: result.token, recipientName: recipientName || 'Unknown', documentLabel: file.name, createdAt: new Date().toISOString() })
+        localStorage.setItem('ghostmark-records', JSON.stringify(local.slice(0, 50)))
+      } catch { /* local list is best-effort */ }
 
       if (downloadUrl) URL.revokeObjectURL(downloadUrl)
       const blob = new Blob([result.pdfBytes as unknown as BlobPart], { type: 'application/pdf' })
       setDownloadUrl(URL.createObjectURL(blob))
+      // Passwords have done their job — clear them from page state.
+      setOwnerPassword(''); setOwnerPasswordConfirm(''); setOpenPassword(''); setOpenPasswordConfirm('')
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to watermark PDF.')
     } finally {
@@ -156,7 +161,7 @@ export default function ProtectPage() {
               )}
               {kvNotice && (
                 <p style={{ fontSize: 12, color: '#6E4E00', background: 'var(--color-warning-bg)', borderRadius: 8, padding: '10px 12px', marginBottom: 16 }}>
-                  This PDF is valid and self-verifying, but no registry record was saved (Vercel KV is not configured). Anyone with the file can still be traced by its embedded token via Verify&apos;s direct decode.
+                  This PDF is valid and self-verifying, but no registry record was saved (Vercel KV is not configured, or the save failed). Anyone with the file can still be traced by its embedded token via Verify&apos;s direct decode.
                 </p>
               )}
               
@@ -223,6 +228,10 @@ export default function ProtectPage() {
                 </div>
 
                 <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label="Upload a PDF file"
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onDrop={handleDrop}
@@ -263,7 +272,7 @@ export default function ProtectPage() {
                         </div>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--color-success)', fontWeight: 500 }}>
                           <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-success)', display: 'inline-block' }} />
-                          Scanned · No threats found
+                          Ready · format and size are checked when you generate
                         </div>
                         <span style={{ display: 'block', fontSize: 11, color: 'var(--color-accent)', marginTop: 6, cursor: 'pointer' }}>
                           Change file
@@ -290,9 +299,11 @@ export default function ProtectPage() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   <div>
-                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 6 }}>Watermark text</label>
+                    <label htmlFor="watermark-text" style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 6 }}>Watermark text</label>
                     <input
+                      id="watermark-text"
                       type="text"
+                      maxLength={60}
                       value={watermarkText}
                       onChange={(e) => setWatermarkText(e.target.value)}
                       style={{ width: '100%', padding: '10px 12px', border: '1px solid var(--color-border-medium)', borderRadius: 6, background: 'var(--color-bg-primary)', color: 'var(--color-text-primary)' }}
@@ -301,8 +312,9 @@ export default function ProtectPage() {
                   </div>
                   <div style={{ display: 'flex', gap: 16 }}>
                     <div style={{ flex: 1 }}>
-                      <label style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 6 }}>Recipient name</label>
+                      <label htmlFor="recipient-name" style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 6 }}>Recipient name</label>
                       <input
+                        id="recipient-name"
                         type="text"
                         value={recipientName}
                         onChange={(e) => setRecipientName(e.target.value)}
@@ -311,8 +323,9 @@ export default function ProtectPage() {
                       />
                     </div>
                     <div style={{ flex: 1 }}>
-                      <label style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 6 }}>Recipient email</label>
+                      <label htmlFor="recipient-email" style={{ display: 'block', fontSize: 11, fontWeight: 600, textTransform: 'uppercase', color: 'var(--color-text-secondary)', marginBottom: 6 }}>Recipient email</label>
                       <input
+                        id="recipient-email"
                         type="email"
                         value={recipientEmail}
                         onChange={(e) => setRecipientEmail(e.target.value)}
@@ -408,31 +421,31 @@ export default function ProtectPage() {
                 </p>
 
                 <LayerCard
-                  name="White tile stamp"
-                  description="Invisible tiled grid on every page. Reveals when converted to Word or Google Docs."
-                  badge="Word · Docs"
+                  name="Visual tile stamp"
+                  description="Subtle diagonal tiled grid on every page, at 7% opacity. Converters that flatten opacity can make it more visible — this varies by converter."
+                  badge="Visual"
                   badgeStyle={{ background: '#FDF0EA', color: '#A8431C' }}
-                  coverage="MS Word ✓  LibreOffice ✓"
+                  coverage="Every page"
                   enabled={layer1}
                   onToggle={() => setLayer1(!layer1)}
                 />
 
                 <LayerCard
-                  name="Unicode fingerprint"
-                  description="Zero-width characters in text stream. Survives every format conversion."
-                  badge="All platforms"
+                  name="Text fingerprint"
+                  description="A machine-readable GM_ID marker on every page, plus a hidden zero-width copy in a page-1 annotation. Extractable by Verify; conversion survival varies."
+                  badge="Machine-readable"
                   badgeStyle={{ background: '#EBF4EE', color: '#2D5A3D' }}
-                  coverage="Google Docs ✓  Email ✓"
+                  coverage="Verify scan"
                   enabled={layer2}
                   onToggle={() => setLayer2(!layer2)}
                 />
 
                 <LayerCard
                   name="Metadata mark"
-                  description="Watermark ID written to PDF Author & Keywords. Visible in File → Properties."
+                  description="Tracking token written to PDF Subject & Keywords. Visible in File → Properties; no recipient details are stored there."
                   badge="Universal"
                   badgeStyle={{ background: '#FDF5E6', color: '#8A6000' }}
-                  coverage="Any PDF viewer ✓"
+                  coverage="Any PDF viewer"
                   enabled={layer3}
                   onToggle={() => setLayer3(!layer3)}
                 />
@@ -506,7 +519,7 @@ export default function ProtectPage() {
                     </div>
                   </div>
                   <p style={{ fontSize: 10, color: 'var(--color-text-muted)', textAlign: 'center', marginTop: 6 }}>
-                    Hidden in PDF · Revealed in Word / Docs
+                    Faint in PDF · Can stand out after conversion
                   </p>
                 </div>
 

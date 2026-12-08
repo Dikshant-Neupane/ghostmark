@@ -38,6 +38,7 @@ export function LayerCard({ name, description, badge, badgeStyle, coverage, enab
         <button
           onClick={onToggle}
           aria-label={`Toggle ${name}`}
+          aria-pressed={enabled}
           style={{
             width: 32, height: 18, borderRadius: 9,
             background: enabled

@@ -10,13 +10,16 @@ interface LocalRecord {
   createdAt: string
 }
 
+// Stable subscribe: localStorage doesn't emit change events in-tab.
+const subscribeNoop = () => () => {}
+
 // Local-only audit list: tokens generated in this browser, kept in
 // localStorage. There is deliberately no global server-side listing.
 export default function RecordsPage() {
   const [status, setStatus] = useState<Record<string, string>>({})
   // localStorage is the external store; server snapshot is empty.
   const raw = useSyncExternalStore(
-    () => () => {},
+    subscribeNoop,
     () => localStorage.getItem('ghostmark-records') ?? '[]',
     () => '[]',
   )

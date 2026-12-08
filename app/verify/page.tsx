@@ -4,6 +4,7 @@ import { useState, useRef } from 'react'
 import { Navbar } from '@/components/Navbar'
 import { extractFromText } from '@/lib/verify/extractor'
 import { scanPdf, LockedPdfError } from '@/lib/verify/scanPdf'
+import { validatePDFFile } from '@/lib/security/fileValidator'
 
 interface RegistryRecord {
   token: string
@@ -64,7 +65,8 @@ export default function VerifyPage() {
         return
       }
       if (!file) return
-      if (file.size > 25 * 1024 * 1024) throw new Error('File too large. Maximum size is 25 MB.')
+      const validation = await validatePDFFile(file)
+      if (!validation.valid) throw new Error(validation.error ?? 'Invalid PDF file.')
       const scan = await scanPdf(await file.arrayBuffer(), pdfPassword || undefined)
       setLockedNote(scan.locked)
       if (!scan.token) { setNotFound(true); return }
@@ -101,9 +103,13 @@ export default function VerifyPage() {
 
           {mode === 'pdf' ? (
             <div
+              role="button"
+              tabIndex={0}
+              aria-label="Upload a PDF file to verify"
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
               className="w-full border-2 border-dashed border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-xl p-12 flex flex-col items-center justify-center cursor-pointer hover:border-[var(--color-accent)]"
               onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f?.type === 'application/pdf') { setFile(f); setReport(null); setNotFound(false); setError('') } }}
+              onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'))) { setFile(f); setReport(null); setNotFound(false); setError('') } }}
               onClick={() => fileInputRef.current?.click()}
             >
               <h3 className="text-lg font-medium text-[var(--color-text-primary)] mb-2">{file ? file.name : 'Drop suspicious PDF here'}</h3>
@@ -113,13 +119,14 @@ export default function VerifyPage() {
             </div>
           ) : (
             <textarea value={pasted} onChange={(e) => setPasted(e.target.value)} rows={8}
+              aria-label="Paste text copied from the leaked document"
               placeholder="Paste text copied from the leaked document…"
               className="w-full border border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-xl p-4 text-sm text-left" />
           )}
 
           {needsPassword && mode === 'pdf' && (
             <input type="password" value={pdfPassword} onChange={(e) => setPdfPassword(e.target.value)}
-              placeholder="PDF password" autoComplete="off"
+              placeholder="PDF password" autoComplete="off" aria-label="PDF password"
               className="mt-4 w-full border border-[var(--color-border-medium)] bg-[var(--color-bg-secondary)] rounded-lg p-3 text-sm" />
           )}
           {lockedNote && !needsPassword && (
