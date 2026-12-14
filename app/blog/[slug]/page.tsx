@@ -11,7 +11,7 @@ interface Post {
 
 const POSTS: Record<string, Post> = {
   'how-to-invisible-watermark-pdf': {
-    title: 'How to Add an Invisible Watermark to a PDF (That Shows in Word & Google Docs)',
+    title: 'How to Add a Traceable Watermark to a PDF',
     date: '2025-03-22',
     content: `
 Protecting confidential documents is harder than it sounds. A visible watermark can be cropped or removed.
@@ -41,8 +41,10 @@ GhostMark uses three layers simultaneously:
 ## What happens when someone converts it?
 
 No honest tool can promise what survives a Word or Google Docs conversion — it varies by converter,
-and some layers may be stripped. That is why GhostMark uses several independent layers and why the
-token is also recorded in the registry when Vercel KV is configured.
+and some layers may be stripped. In our 2026-12-11 conversion test, the GM_ID marker survived
+LibreOffice and Poppler conversion while the zero-width copy was stripped by LibreOffice; Word and
+Google Docs specifically remain unverified. That is why GhostMark uses several independent layers
+and why the token is also recorded in the registry when Vercel KV is configured.
 
 ## Catching a leak
 
@@ -78,7 +80,7 @@ Each recipient gets a different copy with a unique token linked to their name an
 
 Be realistic: a determined person with PDF tools can strip any of these layers, and conversion
 to another format and back can remove some or all of them. GhostMark's defence is redundancy —
-three independent layers, plus the registry record — so casual forwarding and most conversions
+three independent layers, plus the registry record — so casual forwarding and some conversions
 still leave a traceable token. It is a tracing tool, not DRM.
 
 ## Best practice
@@ -129,7 +131,7 @@ export default async function BlogPostPage({ params }: PageProps) {
         <div style={{ marginTop: 48, padding: 24, background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border-light)', borderRadius: 12 }}>
           <p style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>Try GhostMark free</p>
           <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 16 }}>
-            Protect your next document with an invisible watermark in under 60 seconds.
+            Protect your next document with a traceable watermark in under 60 seconds.
           </p>
           <Link
             href="/protect"

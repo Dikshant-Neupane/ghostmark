@@ -2,12 +2,12 @@ import '../styles/globals.css'
 import type { Metadata } from 'next'
 
 export const metadata: Metadata = {
-  title: 'GhostMark — Invisible Watermark PDF | Hidden Watermark That Shows in Word & Google Docs',
-  description: 'Add an invisible watermark to your PDF — hidden in PDF, visible in Word and Google Docs. Free. Secure. Files never leave your browser. Track who leaked your document.',
+  title: 'GhostMark — Traceable PDF Watermark | Track Who Leaked Your Document',
+  description: 'Add a traceable watermark to your PDF — a faint tile stamp, a GM_ID tracking marker on every page, and a metadata mark. Files never leave your browser. Track who leaked your document.',
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? 'https://watermarkpdf.vercel.app'),
   openGraph: {
-    title: 'GhostMark — Invisible Watermark PDF',
-    description: 'Hidden in PDF. Revealed in Word & Google Docs. Free forever.',
+    title: 'GhostMark — Traceable PDF Watermark',
+    description: 'Faint in the PDF. Traceable if a copy leaks. Free forever.',
     url: 'https://watermarkpdf.vercel.app',
     siteName: 'GhostMark',
     images: [{ url: '/og-image.png', width: 1200, height: 630 }],
@@ -15,8 +15,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'GhostMark — Invisible Watermark PDF',
-    description: 'Hidden in PDF. Revealed in Word & Google Docs. Free forever.',
+    title: 'GhostMark — Traceable PDF Watermark',
+    description: 'Faint in the PDF. Traceable if a copy leaks. Free forever.',
     images: ['/og-image.png'],
   },
 }
@@ -41,7 +41,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               {
                 "@type": "Question",
                 "name": "Does it work with Google Docs?",
-                "acceptedAnswer": { "@type": "Answer", "text": "The tracking token can often be recovered after conversion, but survival varies by converter and no layer is guaranteed to survive. GhostMark uses three independent layers plus a registry record for that reason." }
+                "acceptedAnswer": { "@type": "Answer", "text": "Survival varies by converter and no layer is guaranteed to survive. In a 2026-12-11 test the GM_ID marker survived LibreOffice and Poppler conversion while the zero-width copy was stripped; Word and Google Docs specifically are still unverified. GhostMark uses three independent layers plus a registry record for that reason." }
               },
               {
                 "@type": "Question",

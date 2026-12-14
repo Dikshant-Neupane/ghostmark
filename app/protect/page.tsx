@@ -432,7 +432,7 @@ export default function ProtectPage() {
 
                 <LayerCard
                   name="Text fingerprint"
-                  description="A machine-readable GM_ID marker on every page, plus a hidden zero-width copy in a page-1 annotation. Extractable by Verify; conversion survival varies."
+                  description="A machine-readable GM_ID marker on every page — the layer that survived LibreOffice/Poppler conversion in testing — plus a hidden zero-width copy in a page-1 annotation, which converters may strip."
                   badge="Machine-readable"
                   badgeStyle={{ background: '#EBF4EE', color: '#2D5A3D' }}
                   coverage="Verify scan"

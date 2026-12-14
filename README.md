@@ -12,7 +12,7 @@ GhostMark adds three watermark layers to a PDF, entirely in your browser. Each c
 2. **Text fingerprint** — a plain `GM_ID:<token>` marker at the bottom of every page (extractable by any text extractor), plus a bonus zero-width encoding hidden in a first-page annotation.
 3. **Metadata mark** — the token written to PDF Subject / Keywords and a custom `GhostMarkID` Info field. Recipient name and email are **not** written into PDF metadata.
 
-How much of each layer survives conversion to Word or Google Docs varies by converter — GhostMark does not promise invisible-in-PDF / visible-after-conversion behaviour for any specific converter.
+How much of each layer survives conversion varies by converter — GhostMark does not promise invisible-in-PDF / visible-after-conversion behaviour for any specific converter. In a [conversion test on 2026-12-11](docs/CONVERSION-TEST-2026-12-11.md), the `GM_ID` marker survived LibreOffice PDF -> HTML, Poppler `pdftohtml`, and an HTML -> PDF round trip, while the zero-width annotation copy was stripped by LibreOffice. Real Word and Google Docs conversion is still unverified.
 
 **Your PDF never leaves your device.** Only the tracking record (token, recipient, document label) is sent to the registry when Vercel KV is configured.
 

@@ -11,7 +11,7 @@ const faqs = [
   },
   {
     q: 'Does it work with Google Docs?',
-    a: 'The tracking token can often be recovered after conversion, but survival varies by converter and no layer is guaranteed to survive. That is why GhostMark uses three independent layers plus a registry record.',
+    a: 'Survival varies by converter and no layer is guaranteed to survive. In a 2026-12-11 test the GM_ID marker survived LibreOffice and Poppler conversion while the zero-width copy was stripped; Word and Google Docs specifically are still unverified. That is why GhostMark uses three independent layers plus a registry record.',
   },
   {
     q: 'Is my document stored on your servers?',
@@ -50,10 +50,10 @@ export default function Home() {
               fontFamily: 'var(--font-serif)', fontSize: 48, fontWeight: 'normal',
               color: 'var(--color-text-primary)', marginBottom: 16, lineHeight: 1.2,
             }}>
-              Add an invisible watermark<br />to your PDF
+              Add a traceable watermark<br />to your PDF
             </h1>
             <p style={{ fontSize: 16, color: 'var(--color-text-secondary)', maxWidth: 520, margin: '0 auto 32px' }}>
-              Hidden in PDF. Reveals in Word &amp; Google Docs.<br />
+              A faint stamp, a tracking token on every page, and a metadata mark.<br />
               Track exactly who leaked your document. Free forever.
             </p>
 

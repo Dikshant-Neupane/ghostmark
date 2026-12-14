@@ -5,8 +5,8 @@ import { Footer } from '@/components/Footer'
 const POSTS = [
   {
     slug: 'how-to-invisible-watermark-pdf',
-    title: 'How to Add an Invisible Watermark to a PDF (That Shows in Word & Google Docs)',
-    description: 'A step-by-step guide to protecting your documents with invisible watermarks.',
+    title: 'How to Add a Traceable Watermark to a PDF',
+    description: 'A step-by-step guide to protecting your documents with traceable watermarks.',
     date: '2025-03-22',
   },
   {
@@ -26,7 +26,7 @@ export default function BlogPage() {
           Blog
         </h1>
         <p style={{ fontSize: 14, color: 'var(--color-text-secondary)', marginBottom: 40 }}>
-          Guides on document security, invisible watermarking, and leak detection.
+          Guides on document security, traceable watermarking, and leak detection.
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
