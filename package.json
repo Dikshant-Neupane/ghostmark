@@ -13,7 +13,7 @@
     "@cantoo/pdf-lib": "^2.11.1",
     "@vercel/kv": "^3.0.0",
     "next": "16.5.3",
-    "pdfjs-dist": "^5.5.207",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "zod": "^4.3.6"
