@@ -62,6 +62,6 @@ export async function scanPdf(data: ArrayBuffer, password?: string): Promise<Sca
       layersMatched: primary.token ? [...layers] : [],
     }
   } finally {
-    await pdf.destroy()
+    await pdf.loadingTask.destroy()
   }
 }

@@ -45,7 +45,7 @@ async function pdfjsText(bytes: Uint8Array): Promise<string> {
     const content = await (await pdf.getPage(i)).getTextContent()
     text += content.items.map((item) => ('str' in item ? item.str : '')).join(' ') + '\n'
   }
-  await pdf.destroy()
+  await pdf.loadingTask.destroy()
   return text
 }
 
@@ -104,14 +104,14 @@ describe('permission flags pinned (audit FP check)', () => {
       text: 'X', lock: { mode: 'edit', ownerPassword: 'ownerpass123' },
     })
     const pdf1 = await pdfjs.getDocument({ data: locked.pdfBytes.slice() }).promise
-    expect(await pdf1.getPermissions()).toEqual([512])
-    await pdf1.destroy()
+    expect(await pdf1.getPermissions()).toEqual(new Set([512]))
+    await pdf1.loadingTask.destroy()
     const printable = await applyWatermark(await src(), {
       text: 'X', lock: { mode: 'edit', ownerPassword: 'ownerpass123', allowPrint: true },
     })
     const pdf2 = await pdfjs.getDocument({ data: printable.pdfBytes.slice() }).promise
     expect(await pdf2.getPermissions()).toContain(4)
-    await pdf2.destroy()
+    await pdf2.loadingTask.destroy()
   })
 })
 
